@@ -2,10 +2,49 @@
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
+from pathlib import Path
+
+ALLOWED_GH_PREFIXES = (
+    "/usr/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+    "/snap/bin",
+    os.path.join(os.path.expanduser("~"), ".local", "bin"),
+)
+
+
+class GhExecutableError(RuntimeError):
+    """Raised when the gh executable is missing or fails validation."""
+
+
+def resolve_gh_path(override=None):
+    """Return a validated absolute path to gh, never executing it."""
+    if override:
+        candidate = Path(override)
+        if not candidate.is_absolute():
+            raise GhExecutableError("GH_PR_AUDIT_GH_PATH must be an absolute path")
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise GhExecutableError("gh executable is missing or not executable")
+        resolved = str(candidate.resolve())
+        if not any(
+            resolved == prefix or resolved.startswith(prefix + os.sep)
+            for prefix in ALLOWED_GH_PREFIXES
+        ):
+            raise GhExecutableError("gh executable is outside the allowed locations")
+        return resolved
+
+    found = shutil.which("gh")
+    if not found:
+        raise GhExecutableError("gh executable not found on PATH")
+    return str(Path(found).resolve())
 
 
 _TOKEN_RE = re.compile(r"(?i)\b(?:gho_|ghp_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]+")
@@ -119,8 +158,9 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False):
     return "\n".join(lines)
 
 
-def _default_runner(args):
-    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+def _default_runner(args, gh_path=None):
+    executable = gh_path or resolve_gh_path()
+    result = subprocess.run([executable, *args], capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(redact(result.stderr.strip()) or f"gh exited {result.returncode}")
     return result.stdout
@@ -136,9 +176,15 @@ def main(argv=None, runner=None):
     parser.add_argument("--limit", type=int, default=100,
                         help="Max PRs per search query (default: 100)")
     parser.add_argument("--format", choices=["md", "json"], default="md")
+    parser.add_argument("--verbose", action="store_true",
+                        help="Print the resolved gh path to stderr")
     args = parser.parse_args(argv)
 
-    runner = runner or _default_runner
+    if runner is None:
+        gh_path = resolve_gh_path(os.environ.get("GH_PR_AUDIT_GH_PATH"))
+        if args.verbose:
+            print(f"gh: {gh_path}", file=sys.stderr)
+        runner = partial(_default_runner, gh_path=gh_path)
     now = datetime.now(timezone.utc)
     prs, truncated = _collect_with_limit_status(runner, args.limit)
     stale = find_stale(prs, days=args.days, now=now)

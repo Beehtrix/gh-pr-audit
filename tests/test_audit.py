@@ -1,10 +1,17 @@
+import contextlib
 import io
 import json
+import os
+import tempfile
 import unittest
+from unittest.mock import patch as mock_patch
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 
-from gh_pr_audit.audit import PR, collect_prs, find_stale, format_report, main, parse_prs, redact
+from gh_pr_audit.audit import (
+    PR, GhExecutableError, collect_prs, find_stale, format_report,
+    main, parse_prs, redact, resolve_gh_path,
+)
 
 SAMPLE = json.dumps([{
     "number": 12, "title": "Fix redirect", "url": "https://github.com/o/r/pull/12",
@@ -96,6 +103,62 @@ class FormatReportTest(unittest.TestCase):
         text = format_report([pr], [], days=30, now=now)
 
         self.assertIn("Warning: 1 PR with a future timestamp", text)
+
+
+class ResolveGhPathTest(unittest.TestCase):
+    def test_relative_override_is_rejected(self):
+        with self.assertRaises(GhExecutableError):
+            resolve_gh_path("gh")
+
+    def test_nonexecutable_override_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "gh")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("not executable")
+            with mock_patch("gh_pr_audit.audit.ALLOWED_GH_PREFIXES", (directory,)):
+                with self.assertRaises(GhExecutableError):
+                    resolve_gh_path(path)
+
+    def test_override_outside_allowed_prefixes_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "gh")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            os.chmod(path, 0o755)
+            with self.assertRaises(GhExecutableError):
+                resolve_gh_path(path)
+
+    def test_valid_absolute_override_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "gh")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            os.chmod(path, 0o755)
+            with mock_patch("gh_pr_audit.audit.ALLOWED_GH_PREFIXES", (directory,)):
+                self.assertEqual(resolve_gh_path(path), os.path.realpath(path))
+
+    def test_verbose_prints_resolved_path_to_stderr(self):
+        err = io.StringIO()
+        out = io.StringIO()
+        with mock_patch("gh_pr_audit.audit.resolve_gh_path", return_value="/usr/bin/gh"), \
+             mock_patch("gh_pr_audit.audit._default_runner", return_value="[]"):
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                main(["--format", "json", "--verbose"])
+
+        self.assertIn("gh: /usr/bin/gh", err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["total"], 0)
+
+    def test_injected_runner_never_resolves_gh(self):
+        def runner(args):
+            return SAMPLE if "--author" in " ".join(args) else "[]"
+
+        with mock_patch("gh_pr_audit.audit.resolve_gh_path",
+                        side_effect=AssertionError("must not resolve gh")):
+            out = io.StringIO()
+            with __import__("contextlib").redirect_stdout(out):
+                main(["--format", "json"], runner=runner)
+
+        self.assertEqual(json.loads(out.getvalue())["total"], 1)
 
 
 class MainTest(unittest.TestCase):
