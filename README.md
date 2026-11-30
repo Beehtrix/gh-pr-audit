@@ -40,6 +40,9 @@ python -m gh_pr_audit --org my-org --days 7
 
 # Include CI check status (one extra gh api call per PR)
 python -m gh_pr_audit --checks
+
+# Bound concurrent check lookups (1-8, default 4)
+python -m gh_pr_audit --checks --checks-workers 8
 ```
 
 Installed entry point:

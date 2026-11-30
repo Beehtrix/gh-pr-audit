@@ -3,6 +3,8 @@ import io
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch as mock_patch
 from contextlib import redirect_stdout
@@ -10,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from gh_pr_audit.audit import (
     PR, GhExecutableError, collect_prs, find_stale, format_report,
-    main, parse_prs, redact, resolve_gh_path,
+    collect_checks, main, parse_prs, redact, resolve_gh_path,
 )
 
 SAMPLE = json.dumps([{
@@ -175,6 +177,54 @@ class ChecksTest(unittest.TestCase):
 
         self.assertEqual(checks["state"], "unknown")
         self.assertEqual(checks["url"], None)
+
+
+class ChecksConcurrencyTest(unittest.TestCase):
+    def _many_prs(self):
+        records = []
+        for number in range(20, 26):
+            record = json.loads(SAMPLE)[0]
+            record["number"] = number
+            record["url"] = f"https://github.com/o/r/pull/{number}"
+            records.append(record)
+        return json.dumps(records)
+
+    def test_worker_limit_is_respected(self):
+        active = 0
+        peak = 0
+        lock = threading.Lock()
+
+        def runner(args):
+            nonlocal active, peak
+            if "api" in args:
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                time.sleep(0.02)
+                with lock:
+                    active -= 1
+                return ChecksTest.PASSING_RUNS
+            return self._many_prs() if "--author" in " ".join(args) else "[]"
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["--checks", "--checks-workers", "2", "--format", "json"], runner=runner)
+
+        self.assertGreaterEqual(peak, 2)
+        self.assertLessEqual(peak, 2)
+
+    def test_duplicate_prs_are_fetched_once(self):
+        pr = PR("o/r", 1, "Fix", "https://github.com/o/r/pull/1",
+                False, "alice", datetime(2026, 11, 1, tzinfo=timezone.utc))
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            return ChecksTest.PASSING_RUNS
+
+        result = collect_checks([pr, pr], runner)
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result[pr.url]["state"], "passing")
 
 
 class OrgModeTest(unittest.TestCase):

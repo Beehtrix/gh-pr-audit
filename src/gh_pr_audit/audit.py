@@ -9,6 +9,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
@@ -145,6 +146,23 @@ def _count(number, word):
     return f"{number} {word}" + ("" if number == 1 else "s")
 
 
+def collect_checks(prs, runner, workers=4):
+    """Fetch checks for unique PRs with a bounded worker pool and stable keys."""
+    unique = {pr.url: pr for pr in prs}
+    if not unique:
+        return {}
+    count = min(max(workers, 1), 8)
+    results = {}
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        futures = {
+            url: pool.submit(fetch_checks, pr, runner)
+            for url, pr in unique.items()
+        }
+        for url, future in futures.items():
+            results[url] = future.result()
+    return results
+
+
 def future_prs(prs, now):
     return [pr for pr in prs if pr.updated_at > now]
 
@@ -216,9 +234,13 @@ def main(argv=None, runner=None):
                        help="Audit PRs involving @me (default)")
     parser.add_argument("--checks", action="store_true",
                         help="Include CI check status (one extra gh api call per PR)")
+    parser.add_argument("--checks-workers", type=int, default=4,
+                        help="Concurrent check lookups, 1-8 (default: 4)")
     parser.add_argument("--verbose", action="store_true",
                         help="Print the resolved gh path to stderr")
     args = parser.parse_args(argv)
+    if not 1 <= args.checks_workers <= 8:
+        parser.error("--checks-workers must be between 1 and 8")
 
     if runner is None:
         gh_path = resolve_gh_path(os.environ.get("GH_PR_AUDIT_GH_PATH"))
@@ -231,7 +253,7 @@ def main(argv=None, runner=None):
     future = future_prs(prs, now)
     checks = {}
     if args.checks:
-        checks = {pr.url: fetch_checks(pr, runner) for pr in prs}
+        checks = collect_checks(prs, runner, workers=args.checks_workers)
 
     if args.format == "json":
         print(json.dumps({
