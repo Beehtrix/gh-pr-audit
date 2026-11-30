@@ -346,6 +346,21 @@ class MainTest(unittest.TestCase):
         self.assertEqual(payload["total"], 1)
         self.assertFalse(payload["truncated"])
 
+    def test_duplicate_search_results_do_not_warn_truncation(self):
+        record = json.loads(SAMPLE)[0]
+        payload = json.dumps([record, dict(record)])
+
+        def runner(args):
+            return payload if "--author" in " ".join(args) else "[]"
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--limit", "2", "--format", "json"], runner=runner)
+        data = json.loads(out.getvalue())
+
+        self.assertFalse(data["truncated"])
+        self.assertEqual(data["total"], 1)
+
     def test_warns_when_a_role_hits_limit_before_deduplication(self):
         sample = json.loads(SAMPLE)[0]
         other = dict(sample, number=13, url="https://github.com/o/r/pull/13")

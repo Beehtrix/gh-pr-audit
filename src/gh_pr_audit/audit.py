@@ -106,10 +106,13 @@ def _collect_with_limit_status(runner, limit, org=None):
             "--limit", str(limit), "--json", FIELDS,
         ]
         matches = parse_prs(runner(args))
-        if len(matches) == limit:
-            truncated = True
+        before = set(found)
         for pr in matches:
             found[pr.url] = pr
+        # gh search already paginates internally up to --limit, and its pages can
+        # repeat URLs. Only a full page of *new* PRs means results were capped.
+        if len(matches) == limit and len(set(found) - before) == limit:
+            truncated = True
     return sorted(found.values(), key=lambda pr: pr.updated_at, reverse=True), truncated
 
 
