@@ -63,6 +63,8 @@ Generated: 2026-11-30T14:00:00+00:00
 - [owner/repo#42](https://github.com/owner/repo/pull/42) — Fix redirect (45d, @alice)
 ```
 
+The JSON output also carries `truncated`, `future_count`, `future_urls`, `stale`, and a per-PR `checks` object when `--checks` is used, so automation can detect the same warnings shown in Markdown.
+
 ## Known limitations
 
 - Each search query is capped by `--limit` (default 100). When any role returns exactly that many results, Markdown warns that the audit may be incomplete and JSON sets `truncated` to `true`. The total counts unique PRs actually returned. Increase the limit to check for more results.
