@@ -90,17 +90,18 @@ def parse_prs(raw):
     return [PR.from_search(item) for item in json.loads(raw or "[]")]
 
 
-def collect_prs(runner, limit=100):
-    prs, _ = _collect_with_limit_status(runner, limit)
+def collect_prs(runner, limit=100, org=None):
+    prs, _ = _collect_with_limit_status(runner, limit, org=org)
     return prs
 
 
-def _collect_with_limit_status(runner, limit):
+def _collect_with_limit_status(runner, limit, org=None):
     found = {}
     truncated = False
-    for role in ROLES:
+    queries = [["--owner", org]] if org else [[role, "@me"] for role in ROLES]
+    for query in queries:
         args = [
-            "search", "prs", role, "@me", "--state", "open",
+            "search", "prs", *query, "--state", "open",
             "--limit", str(limit), "--json", FIELDS,
         ]
         matches = parse_prs(runner(args))
@@ -176,6 +177,11 @@ def main(argv=None, runner=None):
     parser.add_argument("--limit", type=int, default=100,
                         help="Max PRs per search query (default: 100)")
     parser.add_argument("--format", choices=["md", "json"], default="md")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--org", metavar="OWNER",
+                       help="Audit open PRs in an organization (uses gh --owner)")
+    scope.add_argument("--mine", action="store_true",
+                       help="Audit PRs involving @me (default)")
     parser.add_argument("--verbose", action="store_true",
                         help="Print the resolved gh path to stderr")
     args = parser.parse_args(argv)
@@ -186,7 +192,7 @@ def main(argv=None, runner=None):
             print(f"gh: {gh_path}", file=sys.stderr)
         runner = partial(_default_runner, gh_path=gh_path)
     now = datetime.now(timezone.utc)
-    prs, truncated = _collect_with_limit_status(runner, args.limit)
+    prs, truncated = _collect_with_limit_status(runner, args.limit, org=args.org)
     stale = find_stale(prs, days=args.days, now=now)
 
     if args.format == "json":

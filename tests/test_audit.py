@@ -105,6 +105,41 @@ class FormatReportTest(unittest.TestCase):
         self.assertIn("Warning: 1 PR with a future timestamp", text)
 
 
+class OrgModeTest(unittest.TestCase):
+    def test_collect_prs_uses_owner_filter_for_org(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            return SAMPLE if "--owner" in args else "[]"
+
+        prs = collect_prs(runner, limit=25, org="acme")
+
+        self.assertEqual(len(prs), 1)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--owner", calls[0])
+        self.assertIn("acme", calls[0])
+        self.assertNotIn("--author", calls[0])
+
+    def test_main_org_flag_reaches_gh_and_conflicts_with_mine(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            return SAMPLE if "--owner" in args else "[]"
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--org", "acme", "--format", "json"], runner=runner)
+        self.assertEqual(json.loads(out.getvalue())["total"], 1)
+        self.assertTrue(any("--owner" in c and "acme" in c for c in calls))
+
+        with self.assertRaises(SystemExit) as caught:
+            with contextlib.redirect_stderr(io.StringIO()):
+                main(["--org", "acme", "--mine"], runner=runner)
+        self.assertEqual(caught.exception.code, 2)
+
+
 class ResolveGhPathTest(unittest.TestCase):
     def test_relative_override_is_rejected(self):
         with self.assertRaises(GhExecutableError):

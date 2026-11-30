@@ -34,6 +34,9 @@ python -m gh_pr_audit --format json
 
 # Custom threshold and per-query result limit
 python -m gh_pr_audit --days 14 --limit 200
+
+# Audit every open PR owned by an organization instead of your own
+python -m gh_pr_audit --org my-org --days 7
 ```
 
 Installed entry point:
