@@ -1,5 +1,16 @@
 # Changelog
 
+## gh-pr-audit 0.2.1
+
+Three follow-up issues resolved with red-green tests.
+
+- [#11](https://github.com/nyx60002/gh-pr-audit/issues/11) — JSON now exposes `future_count` and `future_urls` via a shared helper.
+- [#12](https://github.com/nyx60002/gh-pr-audit/issues/12) — `--checks-workers` bounds concurrent check lookups (1-8) and duplicates are fetched once.
+- [#10](https://github.com/nyx60002/gh-pr-audit/issues/10) — no more false truncation warnings from repeated URLs in `gh search` pages.
+
+27 unit tests passing, no runtime dependencies added.
+---
+
 ## gh-pr-audit 0.2.0
 
 All seven project issues closed, with a red-green test written before every production change.
