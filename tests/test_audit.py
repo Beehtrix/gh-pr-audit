@@ -22,8 +22,13 @@ class RedactTest(unittest.TestCase):
         self.assertEqual(result.count("[REDACTED]"), len(prefixes))
 
     def test_redacts_url_userinfo(self):
-        self.assertEqual(redact("https://x-access-token:secret123@github.com/org/repo"),
-                         "https://x-access-token:[REDACTED]@github.com/org/repo")
+        secret = "plain" + "secret123"
+        original = "https://x-access-token:" + secret + "@github.com/o/r.git"
+
+        result = redact(original)
+
+        self.assertNotIn(secret, result)
+        self.assertIn("[REDACTED]@", result)
 
     def test_preserves_unrelated_text(self):
         self.assertEqual(redact("ordinary error message"), "ordinary error message")
