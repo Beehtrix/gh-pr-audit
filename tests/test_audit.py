@@ -105,6 +105,78 @@ class FormatReportTest(unittest.TestCase):
         self.assertIn("Warning: 1 PR with a future timestamp", text)
 
 
+class ChecksTest(unittest.TestCase):
+    FAILING_RUNS = json.dumps({"total_count": 1, "check_runs": [{
+        "name": "CI", "status": "completed", "conclusion": "failure",
+        "html_url": "https://github.com/o/r/actions/runs/1",
+    }]})
+    PASSING_RUNS = json.dumps({"total_count": 1, "check_runs": [{
+        "name": "CI", "status": "completed", "conclusion": "success",
+        "html_url": "https://github.com/o/r/actions/runs/2",
+    }]})
+
+    def _runner(self, calls, payload=PASSING_RUNS):
+        def runner(args):
+            calls.append(args)
+            if "api" in args:
+                return payload
+            return SAMPLE if "--author" in " ".join(args) else "[]"
+        return runner
+
+    def test_checks_flag_adds_one_api_call_per_pr(self):
+        calls = []
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--checks", "--format", "json"], runner=self._runner(calls))
+        payload = json.loads(out.getvalue())
+
+        self.assertEqual(len([c for c in calls if "api" in c]), 1)
+        self.assertEqual(payload["pull_requests"][0]["checks"]["state"], "passing")
+
+    def test_no_checks_calls_when_flag_absent(self):
+        calls = []
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--format", "json"], runner=self._runner(calls))
+
+        self.assertFalse(any("api" in c for c in calls))
+        self.assertIsNone(json.loads(out.getvalue())["pull_requests"][0]["checks"])
+
+    def test_failing_checks_are_visible_in_markdown_and_json(self):
+        calls = []
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--checks", "--format", "json"],
+                 runner=self._runner(calls, self.FAILING_RUNS))
+        payload = json.loads(out.getvalue())
+        checks = payload["pull_requests"][0]["checks"]
+
+        self.assertEqual(checks["state"], "failing")
+        self.assertEqual(checks["failing_count"], 1)
+        self.assertIn("https://github.com/o/r/actions/runs/1", checks["url"])
+
+        md = io.StringIO()
+        with contextlib.redirect_stdout(md):
+            main(["--checks", "--format", "md"],
+                 runner=self._runner([], self.FAILING_RUNS))
+        self.assertIn("checks: failing", md.getvalue())
+        self.assertIn("https://github.com/o/r/actions/runs/1", md.getvalue())
+
+    def test_api_error_degrades_to_unknown(self):
+        def runner(args):
+            if "api" in args:
+                raise RuntimeError("HTTP 403 rate limit")
+            return SAMPLE if "--author" in " ".join(args) else "[]"
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--checks", "--format", "json"], runner=runner)
+        checks = json.loads(out.getvalue())["pull_requests"][0]["checks"]
+
+        self.assertEqual(checks["state"], "unknown")
+        self.assertEqual(checks["url"], None)
+
+
 class OrgModeTest(unittest.TestCase):
     def test_collect_prs_uses_owner_filter_for_org(self):
         calls = []

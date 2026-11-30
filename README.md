@@ -37,6 +37,9 @@ python -m gh_pr_audit --days 14 --limit 200
 
 # Audit every open PR owned by an organization instead of your own
 python -m gh_pr_audit --org my-org --days 7
+
+# Include CI check status (one extra gh api call per PR)
+python -m gh_pr_audit --checks
 ```
 
 Installed entry point:
@@ -63,7 +66,7 @@ Generated: 2026-11-30T14:00:00+00:00
 ## Known limitations
 
 - Each search query is capped by `--limit` (default 100). When any role returns exactly that many results, Markdown warns that the audit may be incomplete and JSON sets `truncated` to `true`. The total counts unique PRs actually returned. Increase the limit to check for more results.
-- The tool reports activity dates, not CI status. Checking `gh pr checks` for each PR is a planned enhancement.
+- CI status is opt-in via `--checks`; without it the report shows only activity dates. API errors degrade to `checks: unknown` instead of failing the audit.
 - Requires the `repo` scope on the `gh` token to see private repositories.
 
 ## Contributing

@@ -118,11 +118,34 @@ def find_stale(prs, days=30, now=None):
     return [pr for pr in prs if pr.updated_at <= cutoff]
 
 
+CHECK_FAILURES = ("failure", "timed_out", "cancelled", "action_required", "stale")
+
+
+def fetch_checks(pr, runner):
+    """Fetch check-run conclusions for one PR, degrading to `unknown` on API errors."""
+    try:
+        raw = runner([
+            "api", f"repos/{pr.repo}/commits/refs%2Fpull%2F{pr.number}%2Fhead/check-runs",
+        ])
+        runs = json.loads(raw).get("check_runs", [])
+    except (RuntimeError, ValueError) as exc:
+        return {"state": "unknown", "failing_count": 0, "url": None, "error": str(exc)}
+
+    failing = [run for run in runs if run.get("conclusion") in CHECK_FAILURES]
+    pending = [run for run in runs if run.get("status") != "completed"]
+    state = "failing" if failing else "pending" if pending else "passing" if runs else "none"
+    return {
+        "state": state,
+        "failing_count": len(failing),
+        "url": failing[0].get("html_url") if failing else None,
+    }
+
+
 def _count(number, word):
     return f"{number} {word}" + ("" if number == 1 else "s")
 
 
-def format_report(prs, stale, days=30, now=None, *, truncated=False):
+def format_report(prs, stale, days=30, now=None, *, truncated=False, checks=None):
     now = now or datetime.now(timezone.utc)
     lines = [
         "# PR audit",
@@ -151,6 +174,11 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False):
         lines += ["## All open PRs", ""]
         for pr in prs:
             marker = " — stale" if pr in stale else ""
+            if checks and pr.url in checks:
+                info = checks[pr.url]
+                marker += f" — checks: {info['state']}"
+                if info.get("url"):
+                    marker += f" ([failure]({info['url']}))"
             lines.append(
                 f"- [{pr.repo}#{pr.number}]({pr.url}) — {pr.title} "
                 f"@{pr.author}{marker}"
@@ -182,6 +210,8 @@ def main(argv=None, runner=None):
                        help="Audit open PRs in an organization (uses gh --owner)")
     scope.add_argument("--mine", action="store_true",
                        help="Audit PRs involving @me (default)")
+    parser.add_argument("--checks", action="store_true",
+                        help="Include CI check status (one extra gh api call per PR)")
     parser.add_argument("--verbose", action="store_true",
                         help="Print the resolved gh path to stderr")
     args = parser.parse_args(argv)
@@ -194,6 +224,9 @@ def main(argv=None, runner=None):
     now = datetime.now(timezone.utc)
     prs, truncated = _collect_with_limit_status(runner, args.limit, org=args.org)
     stale = find_stale(prs, days=args.days, now=now)
+    checks = {}
+    if args.checks:
+        checks = {pr.url: fetch_checks(pr, runner) for pr in prs}
 
     if args.format == "json":
         print(json.dumps({
@@ -212,10 +245,12 @@ def main(argv=None, runner=None):
                     "is_draft": pr.is_draft,
                     "updated_at": pr.updated_at.isoformat(),
                     "stale": pr in stale,
+                    "checks": checks.get(pr.url),
                 }
                 for pr in prs
             ],
         }, indent=2))
     else:
-        print(format_report(prs, stale, days=args.days, now=now, truncated=truncated))
+        print(format_report(prs, stale, days=args.days, now=now,
+                            truncated=truncated, checks=checks))
     return 0
