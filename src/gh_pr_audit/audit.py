@@ -95,10 +95,13 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False):
     ]
     if truncated:
         lines += ["Warning: a role search reached --limit. This audit may be incomplete.", ""]
+    future_count = sum(1 for pr in prs if pr.updated_at > now)
+    if future_count:
+        lines += [f"Warning: {_count(future_count, 'PR')} with a future timestamp; age clamped to 0d.", ""]
     if stale:
         lines += ["## Needs action", ""]
         for pr in stale:
-            age = (now - pr.updated_at).days
+            age = max(0, (now - pr.updated_at).days)
             lines.append(
                 f"- [{pr.repo}#{pr.number}]({pr.url}) — {pr.title} "
                 f"({age}d, @{pr.author})"

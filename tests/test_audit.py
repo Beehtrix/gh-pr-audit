@@ -78,6 +78,25 @@ class FormatReportTest(unittest.TestCase):
         self.assertIn("1 open PR", text)
         self.assertIn("1 stale PR", text)
 
+    def test_future_timestamp_is_clamped_to_zero_age(self):
+        now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        pr = PR("o/r", 9, "Future", "https://github.com/o/r/pull/9",
+                False, "alice", now + timedelta(days=3))
+
+        text = format_report([pr], [pr], days=30, now=now)
+
+        self.assertIn("(0d, @alice)", text)
+        self.assertNotIn("(-3d", text)
+
+    def test_report_warns_about_future_timestamps(self):
+        now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        pr = PR("o/r", 9, "Future", "https://github.com/o/r/pull/9",
+                False, "alice", now + timedelta(days=3))
+
+        text = format_report([pr], [], days=30, now=now)
+
+        self.assertIn("Warning: 1 PR with a future timestamp", text)
+
 
 class MainTest(unittest.TestCase):
     def test_json_output_is_machine_readable(self):
