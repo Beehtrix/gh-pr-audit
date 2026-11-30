@@ -193,6 +193,22 @@ class OrgModeTest(unittest.TestCase):
         self.assertIn("acme", calls[0])
         self.assertNotIn("--author", calls[0])
 
+    def test_json_exposes_future_timestamps(self):
+        record = json.loads(SAMPLE)[0]
+        record["updatedAt"] = "2030-01-01T00:00:00Z"
+        payload = json.dumps([record])
+
+        def runner(args):
+            return payload if "--author" in " ".join(args) else "[]"
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--format", "json"], runner=runner)
+        data = json.loads(out.getvalue())
+
+        self.assertEqual(data["future_count"], 1)
+        self.assertEqual(data["future_urls"], ["https://github.com/o/r/pull/12"])
+
     def test_main_org_flag_reaches_gh_and_conflicts_with_mine(self):
         calls = []
 

@@ -145,6 +145,10 @@ def _count(number, word):
     return f"{number} {word}" + ("" if number == 1 else "s")
 
 
+def future_prs(prs, now):
+    return [pr for pr in prs if pr.updated_at > now]
+
+
 def format_report(prs, stale, days=30, now=None, *, truncated=False, checks=None):
     now = now or datetime.now(timezone.utc)
     lines = [
@@ -158,9 +162,9 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False, checks=None
     ]
     if truncated:
         lines += ["Warning: a role search reached --limit. This audit may be incomplete.", ""]
-    future_count = sum(1 for pr in prs if pr.updated_at > now)
-    if future_count:
-        lines += [f"Warning: {_count(future_count, 'PR')} with a future timestamp; age clamped to 0d.", ""]
+    future = future_prs(prs, now)
+    if future:
+        lines += [f"Warning: {_count(len(future), 'PR')} with a future timestamp; age clamped to 0d.", ""]
     if stale:
         lines += ["## Needs action", ""]
         for pr in stale:
@@ -224,6 +228,7 @@ def main(argv=None, runner=None):
     now = datetime.now(timezone.utc)
     prs, truncated = _collect_with_limit_status(runner, args.limit, org=args.org)
     stale = find_stale(prs, days=args.days, now=now)
+    future = future_prs(prs, now)
     checks = {}
     if args.checks:
         checks = {pr.url: fetch_checks(pr, runner) for pr in prs}
@@ -234,6 +239,8 @@ def main(argv=None, runner=None):
             "days": args.days,
             "total": len(prs),
             "truncated": truncated,
+            "future_count": len(future),
+            "future_urls": [pr.url for pr in future],
             "stale": len(stale),
             "pull_requests": [
                 {
