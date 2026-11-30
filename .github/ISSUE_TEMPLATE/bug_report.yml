@@ -1,0 +1,33 @@
+name: Bug report
+description: Report reproducible incorrect behaviour in gh-pr-audit
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for the report. A minimal reproduction with a fake runner is the fastest way to get a fix.
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact command and, when possible, a small fake runner passed to `main()`.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Python and gh versions
+      placeholder: "Python 3.12, gh 2.x"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or traceback
+      render: shell

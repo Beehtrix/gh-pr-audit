@@ -65,7 +65,7 @@ Generated: 2026-11-30T14:00:00+00:00
 
 ## Contributing
 
-Contributions are welcome, especially the issues labelled `good first issue` and `help wanted`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the TDD workflow. Contributions are welcome, especially the issues labelled `good first issue` and `help wanted`. Please use the [bug report](https://github.com/nyx60002/gh-pr-audit/issues/new?template=bug_report.yml) or [feature request](https://github.com/nyx60002/gh-pr-audit/issues/new?template=feature_request.yml) template and follow the [pull request checklist](.github/PULL_REQUEST_TEMPLATE.md).
 
 This project practices strict **TDD**: write a failing test first, watch it fail for the expected reason, write the minimal code to pass, then refactor. No production code without a failing test.
 
