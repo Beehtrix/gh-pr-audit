@@ -272,6 +272,89 @@ class OrgModeTest(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["total"], 1)
         self.assertTrue(any("--owner" in c and "acme" in c for c in calls))
 
+    def test_collect_prs_accepts_comma_separated_owners(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            if "--owner" in args:
+                owner = args[args.index("--owner") + 1]
+                payload = {
+                    "number": 12, "title": "Fix", "url": f"https://github.com/{owner}/r/pull/12",
+                    "isDraft": False, "updatedAt": "2026-11-20T10:00:00Z",
+                    "repository": {"nameWithOwner": f"{owner}/r"},
+                    "author": {"login": "alice"},
+                }
+                return json.dumps([payload])
+            return SAMPLE if "--author" in args else "[]"
+
+        prs = collect_prs(runner, limit=25, org="acme,health")
+
+        self.assertEqual(len(prs), 2)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all("--owner" in c for c in calls))
+        self.assertEqual({c[c.index("--owner") + 1] for c in calls}, {"acme", "health"})
+
+
+    def test_main_comma_separated_org_calls_gh_once_per_owner(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            if "--owner" in args:
+                owner = args[args.index("--owner") + 1]
+                return json.dumps([{
+                    "number": 13, "title": "Fix", "url": f"https://github.com/{owner}/r/pull/13",
+                    "isDraft": False, "updatedAt": "2026-11-20T10:00:00Z",
+                    "repository": {"nameWithOwner": f"{owner}/r"},
+                    "author": {"login": "alice"},
+                }])
+            return SAMPLE if "--author" in args else "[]"
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--org", "acme,health", "--format", "json"], runner=runner)
+
+        owners = [
+            c[c.index("--owner") + 1] for c in calls if "--owner" in c
+        ]
+        self.assertEqual(owners, ["acme", "health"])
+
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(len(data["pull_requests"]), 2)
+        self.assertEqual(sorted(p["repo"] for p in data["pull_requests"]), ["acme/r", "health/r"])
+
+
+    def test_collect_prs_deduplicates_across_owners(self):
+        def pr_dict(repo, number, url):
+            return {
+                "number": number,
+                "title": "Fix",
+                "url": url,
+                "isDraft": False,
+                "updatedAt": "2026-11-20T10:00:00Z",
+                "repository": {"nameWithOwner": repo},
+                "author": {"login": "alice"},
+            }
+
+        def runner(args):
+            owner = args[args.index("--owner") + 1] if "--owner" in args else None
+            if owner == "acme":
+                return json.dumps([
+                    pr_dict("acme/r", 1, "https://github.com/acme/r/pull/1"),
+                    pr_dict("acme/r", 1, "https://github.com/acme/r/pull/1"),
+                ])
+            if owner == "health":
+                return json.dumps([pr_dict("health/r", 2, "https://github.com/health/r/pull/2")])
+            return json.dumps([])
+
+        prs = collect_prs(runner, limit=25, org="acme,health")
+
+        self.assertEqual(len(prs), 2)
+        self.assertEqual({p.repo for p in prs}, {"acme/r", "health/r"})
+        self.assertEqual({p.number for p in prs}, {1, 2})
+
         with self.assertRaises(SystemExit) as caught:
             with contextlib.redirect_stderr(io.StringIO()):
                 main(["--org", "acme", "--mine"], runner=runner)
