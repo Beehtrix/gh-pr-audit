@@ -91,15 +91,13 @@ def parse_prs(raw):
     return [PR.from_search(item) for item in json.loads(raw or "[]")]
 
 
-def collect_prs(runner, limit=100, org=None):
-    prs, _ = _collect_with_limit_status(runner, limit, org=org)
-    return prs
-
-
-def _collect_with_limit_status(runner, limit, org=None):
+def _collect_with_limit_status(runner, limit, orgs=None):
     found = {}
     truncated = False
-    queries = [["--owner", org]] if org else [[role, "@me"] for role in ROLES]
+    if orgs:
+        queries = [["--owner", owner] for owner in orgs]
+    else:
+        queries = [[role, "@me"] for role in ROLES]
     for query in queries:
         args = [
             "search", "prs", *query, "--state", "open",
@@ -114,6 +112,19 @@ def _collect_with_limit_status(runner, limit, org=None):
         if len(matches) == limit and len(set(found) - before) == limit:
             truncated = True
     return sorted(found.values(), key=lambda pr: pr.updated_at, reverse=True), truncated
+
+
+def collect_prs(runner, limit=100, org=None):
+    """Collect open PRs for one owner or a comma-separated list of owners.
+
+    The ``org`` parameter keeps the historical single-owner interface when it is
+    a plain owner, but also accepts ``acme,health`` so a single call audits
+    several organisations at once, deduplicating PRs that appear under more
+    than one owner.
+    """
+    orgs = tuple(org.split(",")) if org else None
+    prs, _ = _collect_with_limit_status(runner, limit, orgs=orgs)
+    return prs
 
 
 def find_stale(prs, days=30, now=None):
@@ -251,7 +262,8 @@ def main(argv=None, runner=None):
             print(f"gh: {gh_path}", file=sys.stderr)
         runner = partial(_default_runner, gh_path=gh_path)
     now = datetime.now(timezone.utc)
-    prs, truncated = _collect_with_limit_status(runner, args.limit, org=args.org)
+    orgs = tuple(args.org.split(",")) if args.org else None
+    prs, truncated = _collect_with_limit_status(runner, args.limit, orgs=orgs)
     stale = find_stale(prs, days=args.days, now=now)
     future = future_prs(prs, now)
     checks = {}
