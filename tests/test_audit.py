@@ -9,9 +9,11 @@ import unittest
 from unittest.mock import patch as mock_patch
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from subprocess import CompletedProcess
 
 from gh_pr_audit.audit import (
-    PR, GhExecutableError, collect_prs, find_stale, format_report,
+    PR, AuthError, GhExecutableError, NetworkError, RateLimitError,
+    _default_runner, collect_prs, find_stale, format_report,
     collect_checks, main, parse_prs, redact, resolve_gh_path,
 )
 
@@ -41,6 +43,78 @@ class RedactTest(unittest.TestCase):
 
     def test_preserves_unrelated_text(self):
         self.assertEqual(redact("ordinary error message"), "ordinary error message")
+
+
+class GhRunnerFailureTest(unittest.TestCase):
+    def failure(self, returncode, stderr):
+        args = ["search", "prs"]
+        executable = "/usr/bin/gh"
+        result = CompletedProcess([executable, *args], returncode, stdout="", stderr=stderr)
+        with mock_patch("gh_pr_audit.audit.subprocess.run", return_value=result):
+            with self.assertRaises(RuntimeError) as caught:
+                _default_runner(args, gh_path=executable)
+        return caught.exception
+
+    def test_authentication_failure_from_exit_code_or_http_status(self):
+        for returncode, stderr in (
+            (4, ""),
+            (1, "HTTP 401: Bad credentials (https://api.github.com/search/issues)"),
+            (1, "gh: Bad credentials (HTTP 401)"),
+        ):
+            with self.subTest(returncode=returncode, stderr=stderr):
+                error = self.failure(returncode, stderr)
+                self.assertIsInstance(error, AuthError)
+                self.assertIsInstance(error, GhExecutableError)
+                self.assertIn("auth", str(error).lower())
+                if stderr:
+                    self.assertIn(stderr, str(error))
+
+    def test_network_failure_preserves_connection_diagnostic(self):
+        stderr = "Get https://api.github.com/search/issues: dial tcp: lookup api.github.com: no such host"
+        error = self.failure(1, stderr)
+
+        self.assertIsInstance(error, NetworkError)
+        self.assertIsInstance(error, GhExecutableError)
+        self.assertIn("network", str(error).lower())
+        self.assertIn("no such host", str(error))
+
+    def test_rate_limit_failure_handles_both_http_statuses(self):
+        for stderr in (
+            "HTTP 403: API rate limit exceeded (https://api.github.com/search/issues)",
+            "gh: You have exceeded a secondary rate limit (HTTP 403)",
+            "gh: Too Many Requests (HTTP 429)",
+        ):
+            with self.subTest(stderr=stderr):
+                error = self.failure(1, stderr)
+                self.assertIsInstance(error, RateLimitError)
+                self.assertIsInstance(error, GhExecutableError)
+                self.assertIn("rate limit", str(error).lower())
+                self.assertIn(stderr, str(error))
+
+    def test_unclassified_failures_keep_their_diagnostics(self):
+        for returncode, stderr, diagnostic in (
+            (1, "", "gh exited 1"),
+            (2, "", "gh exited 2"),
+            (1, "HTTP 422: Validation Failed", "Validation Failed"),
+            (1, "gh: Resource not accessible by integration (HTTP 403)", "HTTP 403"),
+        ):
+            with self.subTest(returncode=returncode, stderr=stderr):
+                error = self.failure(returncode, stderr)
+                self.assertNotIsInstance(error, (AuthError, NetworkError, RateLimitError))
+                self.assertIsInstance(error, GhExecutableError)
+                self.assertIn(diagnostic, str(error))
+
+    def test_classified_stderr_redacts_tokens_and_url_userinfo(self):
+        token = "ghp_fixture_not_a_real_token"
+        url_secret = "fixture-userinfo"
+        stderr = f"HTTP 401: Bad credentials for {token} (https://x-access-token:{url_secret}@github.test/)"
+        error = self.failure(1, stderr)
+
+        self.assertIsInstance(error, AuthError)
+        self.assertIn("Bad credentials for [REDACTED]", str(error))
+        self.assertIn("https://x-access-token:[REDACTED]@github.test/", str(error))
+        self.assertNotIn(token, str(error))
+        self.assertNotIn(url_secret, str(error))
 
 
 class ParsePrsTest(unittest.TestCase):

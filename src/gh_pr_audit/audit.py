@@ -23,7 +23,19 @@ ALLOWED_GH_PREFIXES = (
 
 
 class GhExecutableError(RuntimeError):
-    """Raised when the gh executable is missing or fails validation."""
+    """Raised when the gh executable cannot be used or a command fails."""
+
+
+class AuthError(GhExecutableError):
+    """The GitHub CLI needs valid credentials."""
+
+
+class RateLimitError(GhExecutableError):
+    """GitHub rejected the request because a rate limit was reached."""
+
+
+class NetworkError(GhExecutableError):
+    """The GitHub CLI could not reach the service."""
 
 
 def resolve_gh_path(override=None):
@@ -227,7 +239,20 @@ def _default_runner(args, gh_path=None):
     executable = gh_path or resolve_gh_path()
     result = subprocess.run([executable, *args], capture_output=True, text=True)
     if result.returncode:
-        raise RuntimeError(redact(result.stderr.strip()) or f"gh exited {result.returncode}")
+        detail = redact(result.stderr.strip()) or f"gh exited {result.returncode}"
+        # gh uses process exit code 4 for authentication. HTTP status codes
+        # appear in stderr and are distinct from process exit codes.
+        if result.returncode == 4 or re.search(r"\bHTTP 401\b", detail, re.I):
+            raise AuthError(f"GitHub authentication failed: {detail}")
+        if re.search(r"\b(?:HTTP 429|rate[- ]limit)\b", detail, re.I):
+            raise RateLimitError(f"GitHub rate limit reached: {detail}")
+        if re.search(
+            r"\b(?:dial tcp|no such host|connection refused|connection reset|"
+            r"network is unreachable|i/o timeout|tls handshake timeout)\b",
+            detail, re.I,
+        ):
+            raise NetworkError(f"GitHub network request failed: {detail}")
+        raise GhExecutableError(detail)
     return result.stdout
 
 
