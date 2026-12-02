@@ -322,4 +322,6 @@ def main(argv=None, runner=None):
     else:
         print(format_report(prs, stale, days=args.days, now=now,
                             truncated=truncated, checks=checks))
+    if truncated:
+        return 2
     return 0

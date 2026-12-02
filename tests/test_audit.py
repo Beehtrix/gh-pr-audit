@@ -518,6 +518,30 @@ class MainTest(unittest.TestCase):
         self.assertFalse(data["truncated"])
         self.assertEqual(data["total"], 1)
 
+    def test_exit_code_reflects_truncation(self):
+        sample = json.loads(SAMPLE)[0]
+        other = dict(sample, number=13, url="https://github.com/o/r/pull/13")
+
+        def runner(args):
+            records = [sample, other] if "--author" in args else ([sample] if "--assignee" in args else [])
+            limit = int(args[args.index("--limit") + 1])
+            return json.dumps(records[:limit])
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--limit", "1", "--format", "json"], runner=runner)
+        self.assertEqual(code, 2)
+
+    def test_exit_code_zero_when_not_truncated(self):
+        def runner(args):
+            return SAMPLE if "--author" in " ".join(args) else "[]"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--format", "json"], runner=runner)
+        self.assertEqual(code, 0)
+
+
+
     def test_warns_when_a_role_hits_limit_before_deduplication(self):
         sample = json.loads(SAMPLE)[0]
         other = dict(sample, number=13, url="https://github.com/o/r/pull/13")
@@ -538,7 +562,6 @@ class MainTest(unittest.TestCase):
                     self.assertEqual(payload["total"], 1)
                 else:
                     self.assertIn("may be incomplete", out.getvalue())
-
 
 
 if __name__ == "__main__":
